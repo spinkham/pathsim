@@ -1,6 +1,8 @@
 // Delay.cpp: implementation of the CDelay class.
 //   ( also performs Hilbert Real to complex I/Q 3KHz filtering )
 
+#include <cstring>
+
 #include "Delay.h"
 #include "FilterTables.h"
 
