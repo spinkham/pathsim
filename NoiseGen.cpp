@@ -56,8 +56,13 @@ void NoiseGen::add_band_limited_noise(int bufsize, double *pInOut, double siggai
 					m_queue_pos = HILBPFIR_LENGTH - 1;
 			} else
 				acc = noise[j];
-			//  Add BP filtered noise to signal
-			pInOut[i] = siggain * pInOut[i ++] + acc;
+			//  Add BP filtered noise to signal.
+			//  NB: this must not be written as pInOut[i] = ... pInOut[i++] ...:
+			//  since C++17 the RHS (including i++) is sequenced BEFORE the
+			//  left-hand subscript, so the store lands at pInOut[i+1] and
+			//  destroys the next input sample before it is read.
+			pInOut[i] = siggain * pInOut[i] + acc;
+			++ i;
 		}
 	}
 }
