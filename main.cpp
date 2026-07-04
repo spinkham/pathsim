@@ -1,7 +1,12 @@
 #include "PathSimProcessor.h"
 #include "PathSimParams.h"
 
+#include <cstdint>
+#include <cstdio>
 #include <iostream>
+#include <vector>
+#include <poll.h>
+#include <unistd.h>
 #include "cxxopts.h"
 #include "AudioFile.h"
 
@@ -118,26 +123,75 @@ from a Windows GUI application by Moe Wheatley, AE4JY, 2000\n\
                 std::cerr << "pathsim: streaming mode requires BOTH input and output to be '-'" << std::endl;
                 return -1;
             }
+            // The processor needs exact BUF_SIZE blocks, but waiting for a
+            // full block (256 ms at 8 kHz) adds intolerable latency in a
+            // real-time pipe: a modem handshake dies on half a second of
+            // round-trip delay.  So: short reads accumulate; a full block is
+            // processed immediately; if the input goes idle (>50 ms) with a
+            // partial block pending, it is zero-padded through the channel
+            // and only the real samples are emitted — the pad is inaudible
+            // channel-time during what is already silence.
             PathSimProcessor processor;
             processor.init(params);
             const int N = PathSimProcessor::BUF_SIZE;
             std::vector<int16_t> pcm(N);
             std::vector<double>  buf(N);
-            for (;;) {
-                size_t got = fread(pcm.data(), sizeof(int16_t), N, stdin);
-                if (got == 0)
-                    break;
-                for (size_t i = 0; i < got; ++ i)
-                    buf[i] = double(pcm[i]) / 32768.;
-                for (size_t i = got; i < size_t(N); ++ i)
-                    buf[i] = 0.;
+            size_t fill = 0;
+            bool   eof  = false;
+            auto emit = [&](size_t n) {
                 processor.process_buffer(buf.data());
-                for (size_t i = 0; i < got; ++ i) {
+                for (size_t i = 0; i < n; ++ i) {
                     double v = buf[i] * 32767.;
                     pcm[i] = int16_t(v > 32767. ? 32767. : (v < -32768. ? -32768. : v));
                 }
-                fwrite(pcm.data(), sizeof(int16_t), got, stdout);
+                fwrite(pcm.data(), sizeof(int16_t), n, stdout);
                 fflush(stdout);
+                fill = 0;
+            };
+            while (! eof) {
+                struct pollfd pfd = { 0 /* stdin */, POLLIN, 0 };
+                int pr = poll(&pfd, 1, 50 /* ms */);
+                if (pr < 0)
+                    break;
+                if (pr == 0) {
+                    // Input idle: flush any partial block through the channel.
+                    if (fill > 0) {
+                        size_t n = fill;
+                        for (size_t i = fill; i < size_t(N); ++ i)
+                            buf[i] = 0.;
+                        emit(n);
+                    }
+                    continue;
+                }
+                // Byte-accurate read: an odd-length read must not byte-shift
+                // the sample stream, so a dangling byte is carried over.
+                static uint8_t carry[2];
+                static size_t  carry_n = 0;
+                uint8_t *dst = reinterpret_cast<uint8_t *>(pcm.data());
+                if (carry_n)
+                    dst[0] = carry[0];
+                ssize_t r = read(0, dst + carry_n,
+                                 (N - fill) * sizeof(int16_t) - carry_n);
+                if (r <= 0) {
+                    eof = true;
+                } else {
+                    size_t bytes = size_t(r) + carry_n;
+                    size_t got   = bytes / sizeof(int16_t);
+                    carry_n      = bytes % sizeof(int16_t);
+                    if (carry_n)
+                        carry[0] = dst[bytes - 1];
+                    for (size_t i = 0; i < got; ++ i)
+                        buf[fill + i] = double(pcm[i]) / 32768.;
+                    fill += got;
+                }
+                if (fill == size_t(N))
+                    emit(size_t(N));
+            }
+            if (fill > 0) {
+                size_t n = fill;
+                for (size_t i = fill; i < size_t(N); ++ i)
+                    buf[i] = 0.;
+                emit(n);
             }
             return 0;
         }
