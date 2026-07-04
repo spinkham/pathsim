@@ -107,6 +107,41 @@ from a Windows GUI application by Moe Wheatley, AE4JY, 2000\n\
             }
         }
 
+        if (input_file == "-" || result["output_file"].as<std::string>() == "-") {
+            // Streaming mode: raw signed 16-bit little-endian mono samples on
+            // stdin -> channel -> stdout, one BUF_SIZE block at a time with an
+            // explicit flush per block, so the tool can sit in a real-time
+            // audio pipe (e.g. a modem-under-test FIFO bridge).  The final
+            // partial block is zero-padded through the channel and trimmed on
+            // output so byte counts match the input.
+            if (input_file != "-" || result["output_file"].as<std::string>() != "-") {
+                std::cerr << "pathsim: streaming mode requires BOTH input and output to be '-'" << std::endl;
+                return -1;
+            }
+            PathSimProcessor processor;
+            processor.init(params);
+            const int N = PathSimProcessor::BUF_SIZE;
+            std::vector<int16_t> pcm(N);
+            std::vector<double>  buf(N);
+            for (;;) {
+                size_t got = fread(pcm.data(), sizeof(int16_t), N, stdin);
+                if (got == 0)
+                    break;
+                for (size_t i = 0; i < got; ++ i)
+                    buf[i] = double(pcm[i]) / 32768.;
+                for (size_t i = got; i < size_t(N); ++ i)
+                    buf[i] = 0.;
+                processor.process_buffer(buf.data());
+                for (size_t i = 0; i < got; ++ i) {
+                    double v = buf[i] * 32767.;
+                    pcm[i] = int16_t(v > 32767. ? 32767. : (v < -32768. ? -32768. : v));
+                }
+                fwrite(pcm.data(), sizeof(int16_t), got, stdout);
+                fflush(stdout);
+            }
+            return 0;
+        }
+
         AudioFile<double> audio_file;
         bool loaded  = audio_file.load(input_file);
         if (! loaded) {
