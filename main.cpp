@@ -139,12 +139,32 @@ from a Windows GUI application by Moe Wheatley, AE4JY, 2000\n\
             size_t fill = 0;
             bool   eof  = false;
             auto emit = [&](size_t n) {
-                processor.process_buffer(buf.data());
-                for (size_t i = 0; i < n; ++ i) {
+                // Silence squelch: a half-duplex modem stream is mostly
+                // digital silence between bursts.  Feeding that through the
+                // channel lets the AGC (m_SigRMS, ~50 s IIR) wind its gain up
+                // toward infinity, and the next real burst is destroyed.  A
+                // channel has nothing to do to silence anyway — pass it
+                // through and hold the channel/AGC state for the next burst.
+                bool silent = true;
+                for (size_t i = 0; i < size_t(N) && silent; ++ i)
+                    silent = (buf[i] > -1e-9 && buf[i] < 1e-9);
+                size_t out = n;
+                if (! silent) {
+                    processor.process_buffer(buf.data());
+                    // A processed block advanced the multipath/Doppler state
+                    // by N samples, so N samples MUST be emitted: dropping the
+                    // zero-pad tail of a partial block would shear the output
+                    // timeline against the channel state on every flush and
+                    // break OFDM sync under any multipath preset.  The tail is
+                    // genuine channel ring-out (the delayed path of the burst
+                    // end) landing in what was silence anyway.
+                    out = size_t(N);
+                }
+                for (size_t i = 0; i < out; ++ i) {
                     double v = buf[i] * 32767.;
                     pcm[i] = int16_t(v > 32767. ? 32767. : (v < -32768. ? -32768. : v));
                 }
-                fwrite(pcm.data(), sizeof(int16_t), n, stdout);
+                fwrite(pcm.data(), sizeof(int16_t), out, stdout);
                 fflush(stdout);
                 fill = 0;
             };
