@@ -3,7 +3,9 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <iostream>
+#include <random>
 #include <vector>
 #include <poll.h>
 #include <unistd.h>
@@ -42,6 +44,9 @@ from a Windows GUI application by Moe Wheatley, AE4JY, 2000\n\
 		}
 
 	    options.add_options("Propagation")
+	        ("seed", "PRNG seed for the fading/noise processes (default: random; "
+	                 "the seed used is printed so any run can be reproduced exactly)",
+	                 cxxopts::value<unsigned int>())
 	        ("snr", "Signal to Noise Ratio (SNR)", cxxopts::value<double>())
 	        ("spread", "Frequency spread of the 1st path [Hz]", cxxopts::value<double>())
 	        ("offset", "Frequency offset of the 1st path [Hz]", cxxopts::value<double>())
@@ -60,6 +65,20 @@ from a Windows GUI application by Moe Wheatley, AE4JY, 2000\n\
 			std::cout << options.help({"", "Propagation condition", "Propagation"}) << std::endl;
 			exit(0);
 		}
+
+        // Seed the PRNG behind the Rayleigh fading and AWGN stages. Without
+        // this, rand() runs from its default seed and EVERY invocation
+        // produces bit-identical "random" fading and noise — N runs give one
+        // realization N times, silently defeating ensemble statistics.
+        // Default is a fresh random seed; it is printed (stderr, so pipes
+        // stay clean) so any run can be reproduced with --seed.
+        {
+            unsigned int seed = result.count("seed")
+                ? result["seed"].as<unsigned int>()
+                : std::random_device{}();
+            std::srand(seed);
+            std::cerr << "pathsim: seed " << seed << std::endl;
+        }
 
         if (argc > 1 || 
             ((result.count("input_file") != 1 || result.count("output_file") != 1) &&
