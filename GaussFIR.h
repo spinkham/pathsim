@@ -1,4 +1,7 @@
-// Gaussian low pass filter
+// Gaussian low pass filter used to shape the Doppler (fading) spectrum.
+// Its amplitude response is the SQUARE ROOT of the target Gaussian power
+// spectrum (the sqrt(2) in the sigma constant) -- see the note above
+// GaussFIR::init() in GaussFIR.cpp before reusing this design elsewhere.
 
 #ifndef PATHSIM_GAUSS_FIR_HPP
 #define PATHSIM_GAUSS_FIR_HPP
